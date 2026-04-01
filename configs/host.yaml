@@ -1,0 +1,46 @@
+equipment:
+  ip: "127.0.0.1"
+  port: 5000
+
+timeouts:
+  t3_ms: 120000
+  t5_ms: 10000
+  t6_ms: 120000
+  t7_ms: 10000
+  t8_ms: 5000
+
+reconnect:
+  enabled: true
+  initial_delay_ms: 1000
+  max_delay_ms: 30000
+  backoff_factor: 2.0
+
+logging:
+  level: "error"
+  file: "logs/host.log"
+  console: false
+  protocol_console: true
+
+secsgem:
+  enabled: true
+  device_id: 2345
+  hsms_port: 5000
+  behavior_variant: ""
+  reply_timeout_seconds: 120
+  lot_request_timeout_seconds: 60
+  axis: "AX_UPRIGHT"
+  origin: "ORG_LOWERLEFT"
+  use_reference_dies_as_start_positions: false
+  time_format: "16-byte"
+  use_e142_pick_attribute: true
+  data_item: "PRDCT_TYPE"
+  data_type: "UNS4"
+  stop_production_on_disconnect: true
+  communication_state: "DISABLED"
+  control_state: "REMOTE"
+
+reporting:
+  s12f83_pick_messages: false
+  material_validation: false
+  wafermap_upload: true
+  product_based_e142: false

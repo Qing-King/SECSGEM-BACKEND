@@ -1,0 +1,13 @@
+help
+connect
+status
+linktest
+s1f1
+s1f13 HOST 0.1.0
+s2f13 1 2
+s2f15 1 123
+s2f41 START LOT=A001 COUNT=25
+deselect
+select
+disconnect
+quit
