@@ -12,6 +12,9 @@
 namespace secsgem::app {
 namespace {
 
+constexpr const char* kDefaultHostMdln = "HOST";
+constexpr const char* kDefaultHostSoftrev = "0.1.0";
+
 std::vector<std::string> split(const std::string& line) {
     std::string sanitized = line;
     if (sanitized.size() >= 3 &&
@@ -130,8 +133,8 @@ bool CommandDispatcher::dispatch(const std::string& line) {
         return true;
     }
     if (command == "s1f13") {
-        const std::string mdln = tokens.size() > 1 ? tokens[1] : "";
-        const std::string softrev = tokens.size() > 2 ? tokens[2] : "";
+        const std::string mdln = tokens.size() > 1 ? tokens[1] : kDefaultHostMdln;
+        const std::string softrev = tokens.size() > 2 ? tokens[2] : kDefaultHostSoftrev;
         print_response(host_service_.send_s1f13(mdln, softrev));
         return true;
     }

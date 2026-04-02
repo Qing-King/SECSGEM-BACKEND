@@ -66,7 +66,12 @@ private:
     void wire_callbacks();
     void on_packet(const std::vector<std::uint8_t>& bytes);
     void on_control_message(const secsgem::hsms::HsmsMessage& message);
-    void on_data_message(const secsgem::secs2::Secs2Message& message);
+    void on_data_message(const secsgem::hsms::HsmsHeader& header,
+                         const secsgem::secs2::Secs2Message& message);
+    std::optional<secsgem::secs2::Secs2Message> build_auto_reply(
+        const secsgem::secs2::Secs2Message& request) const;
+    bool send_reply(const secsgem::hsms::HsmsHeader& request_header,
+                    const secsgem::secs2::Secs2Message& response);
     void on_disconnected();
     void housekeeping_loop();
     void schedule_reconnect();

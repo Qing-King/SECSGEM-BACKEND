@@ -12,8 +12,23 @@
 namespace secsgem::app {
 namespace {
 
+constexpr const char* kDefaultHostMdln = "HOST";
+constexpr const char* kDefaultHostSoftrev = "0.1.0";
+
 std::chrono::milliseconds ms(int value) {
     return std::chrono::milliseconds(value);
+}
+
+std::uint16_t read_u16_be(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
+    return static_cast<std::uint16_t>((static_cast<std::uint16_t>(bytes.at(offset)) << 8U) |
+                                      static_cast<std::uint16_t>(bytes.at(offset + 1)));
+}
+
+std::uint32_t read_u32_be(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
+    return (static_cast<std::uint32_t>(bytes.at(offset)) << 24U) |
+           (static_cast<std::uint32_t>(bytes.at(offset + 1)) << 16U) |
+           (static_cast<std::uint32_t>(bytes.at(offset + 2)) << 8U) |
+           static_cast<std::uint32_t>(bytes.at(offset + 3));
 }
 
 std::string format_hex_bytes(const std::vector<std::uint8_t>& bytes) {
@@ -26,6 +41,39 @@ std::string format_hex_bytes(const std::vector<std::uint8_t>& bytes) {
         oss << std::setw(2) << static_cast<unsigned int>(bytes[i]);
     }
     return oss.str();
+}
+
+std::optional<secsgem::hsms::HsmsHeader> decode_mhead_reference(
+    const secsgem::secs2::Secs2Message& message) {
+    if (message.stream != 9 || !message.root_item.has_value()) {
+        return std::nullopt;
+    }
+
+    const auto& item = *message.root_item;
+    if ((item.format() != secsgem::secs2::ItemFormat::binary &&
+         item.format() != secsgem::secs2::ItemFormat::u1) ||
+        item.byte_values().size() < 10U) {
+        return std::nullopt;
+    }
+
+    const auto& bytes = item.byte_values();
+    secsgem::hsms::HsmsHeader header;
+    header.session_id = read_u16_be(bytes, 0);
+    const std::uint8_t byte2 = bytes.at(2);
+    const std::uint8_t byte3 = bytes.at(3);
+    header.p_type = bytes.at(4);
+    header.s_type = bytes.at(5);
+    header.system_bytes = read_u32_be(bytes, 6);
+
+    if (header.s_type == 0U && header.p_type == 0U) {
+        header.w_bit = (byte2 & 0x80U) != 0U;
+        header.stream = static_cast<std::uint8_t>(byte2 & 0x7FU);
+        header.function = byte3;
+    } else {
+        header.control_status = byte3;
+    }
+
+    return header;
 }
 
 }  // namespace
@@ -231,7 +279,7 @@ void HostService::on_packet(const std::vector<std::uint8_t>& bytes) {
     } else {
         const auto secs_message = secsgem::secs2::Secs2Codec::decode(message.payload, message.header);
         trace_hsms_message("RX", message, &secs_message);
-        on_data_message(secs_message);
+        on_data_message(message.header, secs_message);
     }
 }
 
@@ -282,9 +330,75 @@ void HostService::on_control_message(const secsgem::hsms::HsmsMessage& message) 
     }
 }
 
-void HostService::on_data_message(const secsgem::secs2::Secs2Message& secs_message) {
+void HostService::on_data_message(const secsgem::hsms::HsmsHeader& header,
+                                  const secsgem::secs2::Secs2Message& secs_message) {
     secsgem::infra::log_info("rx " + secs_message.describe());
-    message_router_.route(secs_message);
+    if (message_router_.try_complete_response(secs_message)) {
+        return;
+    }
+
+    if (const auto referenced_header = decode_mhead_reference(secs_message);
+        referenced_header.has_value()) {
+        secsgem::infra::log_warn("stream 9 message " + secs_message.describe() +
+                                 " references " + referenced_header->describe());
+        if (transaction_manager_.complete_response(referenced_header->system_bytes, secs_message)) {
+            return;
+        }
+    }
+
+    if (const auto auto_reply = build_auto_reply(secs_message); auto_reply.has_value()) {
+        if (!send_reply(header, *auto_reply)) {
+            secsgem::infra::log_error("failed to send auto reply for " + secs_message.describe());
+            connection_.close();
+        }
+        if (secs_message.stream == 5 && secs_message.function == 1) {
+            message_router_.dispatch_unsolicited(secs_message);
+        }
+        return;
+    }
+
+    if (secs_message.wbit) {
+        secsgem::infra::log_warn("no auto reply configured for " + secs_message.describe());
+    }
+    message_router_.dispatch_unsolicited(secs_message);
+}
+
+std::optional<secsgem::secs2::Secs2Message> HostService::build_auto_reply(
+    const secsgem::secs2::Secs2Message& request) const {
+    if (!request.wbit) {
+        return std::nullopt;
+    }
+
+    if (request.stream == 1 && request.function == 1) {
+        return secsgem::secs2::StandardMessages::build_s1f2(
+            request.system_bytes,
+            kDefaultHostMdln,
+            kDefaultHostSoftrev);
+    }
+    if (request.stream == 1 && request.function == 13) {
+        return secsgem::secs2::StandardMessages::build_s1f14(request.system_bytes);
+    }
+    if (request.stream == 5 && request.function == 1) {
+        return secsgem::secs2::StandardMessages::build_s5f2(request.system_bytes);
+    }
+
+    return std::nullopt;
+}
+
+bool HostService::send_reply(const secsgem::hsms::HsmsHeader& request_header,
+                             const secsgem::secs2::Secs2Message& response) {
+    secsgem::hsms::HsmsMessage hsms_message;
+    hsms_message.header.session_id = request_header.session_id;
+    hsms_message.header.stream = response.stream;
+    hsms_message.header.function = response.function;
+    hsms_message.header.w_bit = response.wbit;
+    hsms_message.header.p_type = 0;
+    hsms_message.header.s_type = 0;
+    hsms_message.header.system_bytes = response.system_bytes;
+    hsms_message.payload = secsgem::secs2::Secs2Codec::encode(response);
+
+    secsgem::infra::log_info("tx " + response.describe());
+    return send_hsms_message(hsms_message, &response);
 }
 
 void HostService::trace_tcp_frame(const std::string& direction,

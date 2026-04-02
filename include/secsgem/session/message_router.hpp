@@ -13,6 +13,8 @@ public:
 
     explicit MessageRouter(TransactionManager& transaction_manager);
 
+    bool try_complete_response(const secsgem::secs2::Secs2Message& message);
+    void dispatch_unsolicited(const secsgem::secs2::Secs2Message& message) const;
     bool route(const secsgem::secs2::Secs2Message& message);
     void set_unsolicited_handler(UnsolicitedHandler handler);
 

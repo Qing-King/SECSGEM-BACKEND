@@ -108,7 +108,7 @@ void append_f64(std::vector<std::uint8_t>& out, double value) {
 void encode_item(const Secs2Item& item, std::vector<std::uint8_t>& out) {
     const std::size_t length = byte_length(item);
     const std::size_t lb = length_bytes_count(length);
-    out.push_back(static_cast<std::uint8_t>(base_for(item.format()) | (lb - 1U)));
+    out.push_back(static_cast<std::uint8_t>(base_for(item.format()) | lb));
     append_length(out, length, lb);
 
     switch (item.format()) {
@@ -186,7 +186,10 @@ Secs2Item decode_item(const std::vector<std::uint8_t>& payload, std::size_t& off
     }
 
     const std::uint8_t format_byte = payload.at(offset++);
-    const std::size_t lb = static_cast<std::size_t>((format_byte & 0x03U) + 1U);
+    const std::size_t lb = static_cast<std::size_t>(format_byte & 0x03U);
+    if (lb == 0U) {
+        throw std::runtime_error("invalid SECS-II length byte count");
+    }
     const std::size_t length = read_length(payload, offset, lb);
     offset += lb;
     const std::uint8_t base = static_cast<std::uint8_t>(format_byte & 0xFCU);

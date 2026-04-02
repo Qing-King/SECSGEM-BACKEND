@@ -404,6 +404,26 @@ void test_secs2_codec_roundtrip() {
     require_true(decoded.root_item.value() == message.root_item.value(), "secs2 roundtrip mismatch");
 }
 
+void test_secs2_codec_binary_ack_layout() {
+    secsgem::secs2::Secs2Message message;
+    message.stream = 1;
+    message.function = 18;
+    message.system_bytes = 2;
+    message.root_item = secsgem::secs2::Secs2Item::make_binary({0x00});
+
+    const auto encoded = secsgem::secs2::Secs2Codec::encode(message);
+    require_equal(encoded, std::vector<std::uint8_t>({0x21, 0x01, 0x00}), "binary ack encoding mismatch");
+
+    secsgem::hsms::HsmsHeader header;
+    header.stream = message.stream;
+    header.function = message.function;
+    header.system_bytes = message.system_bytes;
+
+    const auto decoded = secsgem::secs2::Secs2Codec::decode(encoded, header);
+    require_true(decoded.root_item.has_value(), "binary ack root missing");
+    require_true(decoded.root_item.value() == message.root_item.value(), "binary ack decode mismatch");
+}
+
 void test_transaction_timeout() {
     secsgem::session::TransactionManager manager;
     auto future = manager.register_request(1, std::chrono::milliseconds(10), "timeout-case");
@@ -486,6 +506,97 @@ void test_integration_host_and_mock_equipment() {
     require_contains(tcp_log, "82 0F", "tcp log should contain s2f15 header bytes");
 }
 
+void test_host_replies_to_equipment_s1f1() {
+    const std::string base_log_file = "logs/host_replies_to_equipment_s1f1.log";
+    HostIntegrationFixture fixture(5005, base_log_file);
+    auto& equipment = fixture.equipment();
+
+    const auto response = equipment.request_s1f1_from_host();
+    require_equal(response.stream, static_cast<std::uint8_t>(1), "unexpected s1f2 stream");
+    require_equal(response.function, static_cast<std::uint8_t>(2), "unexpected s1f2 function");
+    require_equal(response.system_bytes, static_cast<std::uint32_t>(0x701), "unexpected s1f2 system bytes");
+    require_true(!response.wbit, "s1f2 should not set wbit");
+    require_true(response.root_item.has_value(), "s1f2 should include online data");
+    require_equal(response.root_item->format(),
+                  secsgem::secs2::ItemFormat::list,
+                  "s1f2 body should be a list");
+
+    const auto& items = response.root_item->list_items();
+    require_equal(items.size(), static_cast<std::size_t>(2), "s1f2 body should contain mdln and softrev");
+    require_equal(items[0].ascii_value(), std::string("HOST"), "unexpected s1f2 mdln");
+    require_equal(items[1].ascii_value(), std::string("0.1.0"), "unexpected s1f2 softrev");
+
+    const auto hsms_log_file = secsgem::infra::Logger::derive_protocol_log_path(base_log_file, "hsms");
+    const auto hsms_log = read_text_file(hsms_log_file);
+    require_contains(hsms_log, "[HSMS] RX Data S1F1", "hsms log should contain received equipment s1f1");
+    require_contains(hsms_log, "[HSMS] TX Data S1F2", "hsms log should contain transmitted s1f2 reply");
+}
+
+void test_host_replies_to_equipment_s1f13() {
+    const std::string base_log_file = "logs/host_replies_to_equipment_s1f13.log";
+    HostIntegrationFixture fixture(5006, base_log_file);
+    auto& equipment = fixture.equipment();
+
+    const auto response = equipment.request_response_from_host(
+        secsgem::secs2::StandardMessages::build_s1f13(0x702, "EQP", "9.9.9"));
+    require_equal(response.stream, static_cast<std::uint8_t>(1), "unexpected s1f14 stream");
+    require_equal(response.function, static_cast<std::uint8_t>(14), "unexpected s1f14 function");
+    require_equal(response.system_bytes, static_cast<std::uint32_t>(0x702), "unexpected s1f14 system bytes");
+    require_true(!response.wbit, "s1f14 should not set wbit");
+    require_true(response.root_item.has_value(), "s1f14 should include ack body");
+    require_equal(response.root_item->format(),
+                  secsgem::secs2::ItemFormat::list,
+                  "s1f14 body should be a list");
+
+    const auto& items = response.root_item->list_items();
+    require_equal(items.size(), static_cast<std::size_t>(2), "s1f14 body should contain commack and list");
+    require_equal(items[0].format(), secsgem::secs2::ItemFormat::binary, "s1f14 commack should be binary");
+    require_equal(items[0].byte_values(), std::vector<std::uint8_t>({0x00}), "unexpected s1f14 commack");
+    require_equal(items[1].format(), secsgem::secs2::ItemFormat::list, "s1f14 second item should be a list");
+    require_equal(items[1].list_items().size(), static_cast<std::size_t>(0), "s1f14 list should be empty");
+
+    const auto hsms_log_file = secsgem::infra::Logger::derive_protocol_log_path(base_log_file, "hsms");
+    const auto hsms_log = read_text_file(hsms_log_file);
+    require_contains(hsms_log, "[HSMS] RX Data S1F13", "hsms log should contain received equipment s1f13");
+    require_contains(hsms_log, "[HSMS] TX Data S1F14", "hsms log should contain transmitted s1f14 reply");
+}
+
+void test_host_replies_to_equipment_s5f1() {
+    const std::string base_log_file = "logs/host_replies_to_equipment_s5f1.log";
+    HostIntegrationFixture fixture(5007, base_log_file);
+    auto& equipment = fixture.equipment();
+
+    secsgem::secs2::Secs2Message alarm_report;
+    alarm_report.stream = 5;
+    alarm_report.function = 1;
+    alarm_report.wbit = true;
+    alarm_report.system_bytes = 0x703;
+    alarm_report.root_item = secsgem::secs2::Secs2Item::make_list({
+        secsgem::secs2::Secs2Item::make_binary({0x00}),
+        secsgem::secs2::Secs2Item::make_u4({134447330}),
+        secsgem::secs2::Secs2Item::make_ascii("3-28 System responded too slow"),
+    });
+
+    const auto response = equipment.request_response_from_host(alarm_report);
+    require_equal(response.stream, static_cast<std::uint8_t>(5), "unexpected s5f2 stream");
+    require_equal(response.function, static_cast<std::uint8_t>(2), "unexpected s5f2 function");
+    require_equal(response.system_bytes, static_cast<std::uint32_t>(0x703), "unexpected s5f2 system bytes");
+    require_true(!response.wbit, "s5f2 should not set wbit");
+    require_true(response.root_item.has_value(), "s5f2 should include ack body");
+    require_equal(response.root_item->format(),
+                  secsgem::secs2::ItemFormat::binary,
+                  "s5f2 body should be binary");
+    require_equal(response.root_item->byte_values(), std::vector<std::uint8_t>({0x00}), "unexpected s5f2 ack");
+
+    const auto hsms_log_file = secsgem::infra::Logger::derive_protocol_log_path(base_log_file, "hsms");
+    const auto hsms_log = read_text_file(hsms_log_file);
+    require_contains(hsms_log, "[HSMS] RX Data S5F1", "hsms log should contain received equipment s5f1");
+    require_contains(hsms_log, "[HSMS] TX Data S5F2", "hsms log should contain transmitted s5f2 reply");
+
+    const auto app_log = read_text_file(base_log_file);
+    require_contains(app_log, "received unsolicited message: S5F1", "app log should retain s5f1 unsolicited record");
+}
+
 void test_command_dispatcher_connect_failure_has_timestamp() {
     auto config = make_test_config(0, "logs/command_dispatcher_connect_failure.log");
     config.equipment.ip = "256.256.256.256";
@@ -557,6 +668,29 @@ void test_command_dispatcher_offline_alias() {
     require_contains(output.str(), "S1F16", "offline command should print s1f16 response");
 }
 
+void test_stream9_error_completes_pending_request() {
+    HostIntegrationFixture fixture(5008, "logs/stream9_error_completion.log");
+    auto& host = fixture.host();
+
+    const auto start = std::chrono::steady_clock::now();
+    const auto response = host.send_s1f13();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    require_equal(response.stream, static_cast<std::uint8_t>(9), "unexpected stream for stream 9 completion");
+    require_equal(response.function, static_cast<std::uint8_t>(7), "unexpected function for stream 9 completion");
+    require_true(elapsed < std::chrono::seconds(1), "stream 9 completion should not wait for t3 timeout");
+}
+
+void test_command_dispatcher_s1f13_uses_default_identity() {
+    HostIntegrationFixture fixture(5009, "logs/command_dispatcher_s1f13.log");
+    secsgem::app::CommandDispatcher dispatcher(fixture.host());
+    std::ostringstream output;
+    ScopedStreamRedirect capture_stdout(std::cout, *output.rdbuf());
+
+    require_true(dispatcher.dispatch("s1f13"), "s1f13 command should continue");
+    require_contains(output.str(), "S1F14", "s1f13 command should use default identity instead of triggering stream 9");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -586,12 +720,18 @@ int main(int argc, char* argv[]) {
         {"config_loader", test_config_loader},
         {"hsms_codec_roundtrip", test_hsms_codec_roundtrip},
         {"secs2_codec_roundtrip", test_secs2_codec_roundtrip},
+        {"secs2_codec_binary_ack_layout", test_secs2_codec_binary_ack_layout},
         {"transaction_timeout", test_transaction_timeout},
         {"integration_host_mock_equipment", test_integration_host_and_mock_equipment},
+        {"host_replies_to_equipment_s1f1", test_host_replies_to_equipment_s1f1},
+        {"host_replies_to_equipment_s1f13", test_host_replies_to_equipment_s1f13},
+        {"host_replies_to_equipment_s5f1", test_host_replies_to_equipment_s5f1},
         {"command_dispatcher_connect_failure_has_timestamp", test_command_dispatcher_connect_failure_has_timestamp},
         {"command_dispatcher_control_commands_have_timestamps", test_command_dispatcher_control_commands_have_timestamps},
         {"command_dispatcher_offline_alias", test_command_dispatcher_offline_alias},
         {"command_dispatcher_online_alias", test_command_dispatcher_online_alias},
+        {"stream9_error_completes_pending_request", test_stream9_error_completes_pending_request},
+        {"command_dispatcher_s1f13_uses_default_identity", test_command_dispatcher_s1f13_uses_default_identity},
     };
 
     int passed = 0;

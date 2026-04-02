@@ -44,12 +44,33 @@ std::vector<std::uint8_t> build_data_response(const secsgem::secs2::Secs2Message
     hsms_message.header.session_id = session_id;
     hsms_message.header.stream = message.stream;
     hsms_message.header.function = message.function;
-    hsms_message.header.w_bit = false;
+    hsms_message.header.w_bit = message.wbit;
     hsms_message.header.p_type = 0;
     hsms_message.header.s_type = 0;
     hsms_message.header.system_bytes = message.system_bytes;
     hsms_message.payload = secsgem::secs2::Secs2Codec::encode(message);
     return secsgem::hsms::HsmsCodec::encode(hsms_message);
+}
+
+std::vector<std::uint8_t> encode_mhead(const secsgem::hsms::HsmsHeader& header) {
+    secsgem::hsms::HsmsMessage message;
+    message.header = header;
+
+    const auto encoded = secsgem::hsms::HsmsCodec::encode(message);
+    return std::vector<std::uint8_t>(encoded.begin() + 4, encoded.begin() + 14);
+}
+
+std::vector<std::uint8_t> build_stream9_error_response(std::uint8_t function,
+                                                       const secsgem::hsms::HsmsHeader& offending_header,
+                                                       std::uint16_t session_id,
+                                                       std::uint32_t system_bytes) {
+    secsgem::secs2::Secs2Message response;
+    response.stream = 9;
+    response.function = function;
+    response.wbit = false;
+    response.system_bytes = system_bytes;
+    response.root_item = secsgem::secs2::Secs2Item::make_binary(encode_mhead(offending_header));
+    return build_data_response(response, session_id);
 }
 
 }  // namespace
@@ -98,9 +119,46 @@ void MockEquipment::disconnect_client() {
     }
 }
 
+secsgem::secs2::Secs2Message MockEquipment::request_s1f1_from_host(
+    std::uint32_t system_bytes,
+    std::chrono::milliseconds timeout) {
+    return request_response_from_host(
+        secsgem::secs2::StandardMessages::build_s1f1(system_bytes),
+        timeout);
+}
+
+secsgem::secs2::Secs2Message MockEquipment::request_response_from_host(
+    const secsgem::secs2::Secs2Message& request,
+    std::chrono::milliseconds timeout) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        data_responses_.erase(request.system_bytes);
+    }
+
+    send_frame(build_data_response(request, 2345));
+    return wait_for_data_response(request.system_bytes, timeout);
+}
+
 std::vector<std::string> MockEquipment::transcript() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return transcript_;
+}
+
+secsgem::secs2::Secs2Message MockEquipment::wait_for_data_response(
+    std::uint32_t system_bytes,
+    std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    const bool received = response_cv_.wait_for(lock, timeout, [this, system_bytes]() {
+        return data_responses_.find(system_bytes) != data_responses_.end();
+    });
+    if (!received) {
+        throw std::runtime_error("mock equipment timed out waiting for data response");
+    }
+
+    const auto it = data_responses_.find(system_bytes);
+    auto response = it->second;
+    data_responses_.erase(it);
+    return response;
 }
 
 void MockEquipment::server_loop() {
@@ -209,12 +267,11 @@ void MockEquipment::send_frame(const std::vector<std::uint8_t>& frame) {
 void MockEquipment::handle_frame(const std::vector<std::uint8_t>& frame) {
     const auto message = secsgem::hsms::HsmsCodec::decode(frame);
 
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        transcript_.push_back(message.header.describe());
-    }
-
     if (message.header.is_control_message()) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            transcript_.push_back(message.header.describe());
+        }
         const auto type = static_cast<secsgem::hsms::HsmsSType>(message.header.s_type);
         if (type == secsgem::hsms::HsmsSType::select_req) {
             send_frame(build_control_response(secsgem::hsms::HsmsSType::select_rsp, message.header.system_bytes));
@@ -229,6 +286,27 @@ void MockEquipment::handle_frame(const std::vector<std::uint8_t>& frame) {
     }
 
     const auto secs_message = secsgem::secs2::Secs2Codec::decode(message.payload, message.header);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        transcript_.push_back(secs_message.describe());
+        if (!secs_message.wbit) {
+            data_responses_[secs_message.system_bytes] = secs_message;
+            response_cv_.notify_all();
+        }
+    }
+
+    if (!secs_message.wbit) {
+        return;
+    }
+
+    if (secs_message.stream == 1 && secs_message.function == 13 && !secs_message.root_item.has_value()) {
+        send_frame(build_stream9_error_response(7,
+                                                message.header,
+                                                message.header.session_id,
+                                                message.header.system_bytes + 0x1000U));
+        return;
+    }
+
     secsgem::secs2::Secs2Message response{};
     response.system_bytes = secs_message.system_bytes;
 

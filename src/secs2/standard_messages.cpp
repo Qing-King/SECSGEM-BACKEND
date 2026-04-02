@@ -8,6 +8,34 @@ Secs2Message StandardMessages::build_s1f1(std::uint32_t system_bytes) {
     return Secs2Message{1, 1, true, system_bytes, std::nullopt};
 }
 
+Secs2Message StandardMessages::build_s1f2(std::uint32_t system_bytes,
+                                          const std::string& mdln,
+                                          const std::string& softrev) {
+    return Secs2Message{
+        1,
+        2,
+        false,
+        system_bytes,
+        Secs2Item::make_list({
+            Secs2Item::make_ascii(mdln),
+            Secs2Item::make_ascii(softrev),
+        }),
+    };
+}
+
+Secs2Message StandardMessages::build_s1f14(std::uint32_t system_bytes, std::uint8_t commack) {
+    return Secs2Message{
+        1,
+        14,
+        false,
+        system_bytes,
+        Secs2Item::make_list({
+            Secs2Item::make_binary({commack}),
+            Secs2Item::make_list({}),
+        }),
+    };
+}
+
 Secs2Message StandardMessages::build_s1f15(std::uint32_t system_bytes) {
     return Secs2Message{1, 15, true, system_bytes, std::nullopt};
 }
@@ -93,6 +121,16 @@ Secs2Message StandardMessages::build_s2f41(std::uint32_t system_bytes,
             Secs2Item::make_ascii(rcmd),
             Secs2Item::make_list(std::move(cp_items)),
         }),
+    };
+}
+
+Secs2Message StandardMessages::build_s5f2(std::uint32_t system_bytes, std::uint8_t ackc5) {
+    return Secs2Message{
+        5,
+        2,
+        false,
+        system_bytes,
+        Secs2Item::make_binary({ackc5}),
     };
 }
 
