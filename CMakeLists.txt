@@ -46,6 +46,13 @@ add_executable(secsgem_cli src/cli/main.cpp)
 secsgem_apply_compiler_options(secsgem_cli)
 target_link_libraries(secsgem_cli PRIVATE secsgem_core)
 
+add_executable(secsgem_web_gui
+    src/web/main.cpp
+    src/web/web_dashboard_app.cpp
+)
+secsgem_apply_compiler_options(secsgem_web_gui)
+target_link_libraries(secsgem_web_gui PRIVATE secsgem_core shell32)
+
 if(BUILD_TESTING)
     add_executable(secsgem_tests
         tests/test_main.cpp

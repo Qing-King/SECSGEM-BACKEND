@@ -220,8 +220,24 @@ std::string HostService::status_text() const {
     return oss.str();
 }
 
+std::string HostService::last_transition_text() const {
+    return state_machine_.last_transition();
+}
+
 secsgem::hsms::HsmsState HostService::state() const {
     return state_machine_.state();
+}
+
+bool HostService::is_connected() const {
+    return connection_.is_connected();
+}
+
+bool HostService::is_running() const {
+    return running_;
+}
+
+std::size_t HostService::pending_transaction_count() const {
+    return transaction_manager_.pending_count();
 }
 
 const secsgem::config::ConfigModel& HostService::config() const {

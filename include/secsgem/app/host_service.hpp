@@ -50,7 +50,11 @@ public:
         const std::vector<std::pair<std::string, std::string>>& params);
 
     std::string status_text() const;
+    std::string last_transition_text() const;
     secsgem::hsms::HsmsState state() const;
+    bool is_connected() const;
+    bool is_running() const;
+    std::size_t pending_transaction_count() const;
     const secsgem::config::ConfigModel& config() const;
 
 private:

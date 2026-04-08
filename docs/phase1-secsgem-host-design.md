@@ -100,7 +100,7 @@ SECSGEM-BACKEND/
 │  ├─ session/
 │  └─ integration/
 └─ scripts/
-   ├─ run_demo.ps1
+   ├─ run_demo.cmd
    └─ sample_send_commands.txt
 ```
 
