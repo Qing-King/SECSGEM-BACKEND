@@ -53,6 +53,11 @@ add_executable(secsgem_web_gui
 secsgem_apply_compiler_options(secsgem_web_gui)
 target_link_libraries(secsgem_web_gui PRIVATE secsgem_core shell32)
 
+add_executable(callback_demo_minimal
+    examples/callback_demo/callback_demo.cpp
+)
+secsgem_apply_compiler_options(callback_demo_minimal)
+
 if(BUILD_TESTING)
     add_executable(secsgem_tests
         tests/test_main.cpp

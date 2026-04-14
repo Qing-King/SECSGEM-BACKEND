@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HostService 时序讲解：connect() 到收到 S1F2</title>
+<style>
+:root {
+    --bg: #eef3f1;
+    --paper: rgba(255,255,255,.88);
+    --card: rgba(255,255,255,.76);
+    --ink: #183038;
+    --muted: #61767c;
+    --line: rgba(24,48,56,.12);
+    --teal: #0b7d74;
+    --amber: #c78c3b;
+    --soft: rgba(11,125,116,.10);
+    --shadow: 0 18px 48px rgba(18,48,57,.10);
+    --radius: 20px;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    color: var(--ink);
+    font-family: "HarmonyOS Sans SC", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    line-height: 1.72;
+    background:
+        radial-gradient(circle at 10% 12%, rgba(11,125,116,.14), transparent 22%),
+        radial-gradient(circle at 88% 8%, rgba(199,140,59,.15), transparent 20%),
+        linear-gradient(180deg, #f3f7f5 0%, #e8efec 100%);
+}
+a { color: inherit; }
+code {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    background: rgba(24,48,56,.07);
+    border-radius: 999px;
+    padding: .12rem .4rem;
+}
+.page {
+    width: min(1200px, calc(100vw - 28px));
+    margin: 24px auto 36px;
+    display: grid;
+    gap: 20px;
+}
+.hero, .panel {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    box-shadow: var(--shadow);
+}
+.hero {
+    padding: 28px;
+    background:
+        radial-gradient(circle at 85% 16%, rgba(199,140,59,.12), transparent 22%),
+        linear-gradient(135deg, rgba(255,255,255,.95), rgba(246,251,249,.92));
+}
+.eyebrow {
+    color: var(--amber);
+    text-transform: uppercase;
+    letter-spacing: .2em;
+    font-size: .8rem;
+    margin-bottom: 10px;
+}
+h1, h2, h3 { margin: 0; font-family: Georgia, "Times New Roman", serif; }
+h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.08; }
+.hero p, .lead { color: var(--muted); margin: 12px 0 0; }
+.chips {
+    margin-top: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.chip {
+    padding: 8px 12px;
+    border-radius: 999px;
+    background: var(--soft);
+    border: 1px solid rgba(11,125,116,.15);
+}
+.panel { padding: 22px; }
+.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 16px;
+}
+.card {
+    background: var(--card);
+    border: 1px solid rgba(24,48,56,.08);
+    border-radius: var(--radius);
+    padding: 16px;
+}
+.flow {
+    margin-top: 16px;
+    display: grid;
+    gap: 14px;
+}
+.flow-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.node {
+    min-width: 148px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    border: 1px solid rgba(24,48,56,.10);
+    background: linear-gradient(180deg, rgba(255,255,255,.88), rgba(245,250,248,.88));
+}
+.node strong {
+    display: block;
+    color: var(--teal);
+    font-size: .92rem;
+}
+.node span {
+    display: block;
+    margin-top: 5px;
+    color: var(--muted);
+    font-size: .84rem;
+    line-height: 1.45;
+}
+.link {
+    padding: 7px 10px;
+    border-radius: 999px;
+    background: rgba(24,48,56,.06);
+    color: var(--muted);
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: .84rem;
+    white-space: nowrap;
+}
+.mini {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+.table {
+    margin-top: 14px;
+    display: grid;
+    gap: 10px;
+}
+.row {
+    display: grid;
+    grid-template-columns: 220px minmax(0,1fr);
+    gap: 12px;
+    align-items: start;
+    padding: 12px 14px;
+    border-radius: 16px;
+    border: 1px solid rgba(24,48,56,.08);
+    background: rgba(255,255,255,.68);
+}
+.row strong {
+    color: var(--teal);
+}
+.seq {
+    margin-top: 16px;
+    display: grid;
+    gap: 14px;
+}
+.step {
+    background: var(--card);
+    border: 1px solid rgba(24,48,56,.08);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.step h3 {
+    padding: 14px 16px;
+    background: linear-gradient(90deg, rgba(11,125,116,.10), rgba(255,255,255,.15));
+    border-bottom: 1px solid rgba(24,48,56,.08);
+    font-size: 1.06rem;
+}
+.step .body { padding: 14px 16px; }
+.event {
+    display: grid;
+    grid-template-columns: 170px 44px minmax(0,1fr);
+    gap: 10px;
+    padding: 8px 0;
+    align-items: start;
+}
+.actor { color: var(--teal); font-weight: 700; }
+.arrow { color: var(--muted); text-align: center; font-family: "Cascadia Code", monospace; }
+pre {
+    margin: 14px 0 0;
+    padding: 16px;
+    border-radius: 16px;
+    border: 1px solid rgba(24,48,56,.08);
+    background: #f7fbfa;
+    overflow: auto;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: .9rem;
+    line-height: 1.6;
+}
+ul { margin: 10px 0 0; }
+.footer { color: var(--muted); font-size: .95rem; }
+@media (max-width: 780px) {
+    .grid { grid-template-columns: 1fr; }
+    .mini { grid-template-columns: 1fr; }
+    .event { grid-template-columns: 1fr; }
+    .row { grid-template-columns: 1fr; }
+    .arrow { text-align: left; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+    <section class="hero">
+        <div class="eyebrow">HostService Sequence</div>
+        <h1><code>connect()</code> 到收到 <code>S1F2</code></h1>
+        <p>这条链路分成两段：第一段是 <code>connect()</code> 负责把 TCP 建起来，并自动完成 HSMS <code>select</code>；第二段是在会话已经 <code>SELECTED</code> 之后，再主动调用 <code>send_s1f1()</code>，最终收到设备返回的 <code>S1F2</code>。</p>
+        <div class="chips">
+            <div class="chip">入口：<code>HostService::connect()</code></div>
+            <div class="chip">中间：<code>SELECT_REQ / SELECT_RSP</code></div>
+            <div class="chip">业务请求：<code>S1F1</code></div>
+            <div class="chip">最终响应：<code>S1F2</code></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>先记住两件事</h2>
+        <div class="grid">
+            <div class="card">
+                <h3>1. connect() 本身不会直接产生 S1F2</h3>
+                <div class="lead">它负责的是 TCP 建连和 HSMS 会话准备。只有当状态进入 <code>SELECTED</code> 之后，后续 <code>send_s1f1()</code> 才有资格发业务消息。</div>
+            </div>
+            <div class="card">
+                <h3>2. S1F2 是对 S1F1 的正常业务响应</h3>
+                <div class="lead">它不是控制消息，不走 <code>PendingControl</code>，而是走 <code>TransactionManager</code> 的普通事务匹配流程。</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>参与者</h2>
+        <ul>
+            <li><code>HostService</code>：总调度中心。</li>
+            <li><code>HsmsConnection</code>：TCP 建连、读线程、原始收发。</li>
+            <li><code>HsmsStateMachine</code>：从 <code>CONNECTING</code> 到 <code>SELECTED</code> 的状态推进。</li>
+            <li><code>TransactionManager</code>：记录 <code>S1F1</code> 这类普通请求，并按 <code>system_bytes</code> 匹配响应。</li>
+            <li><code>Secs2Codec</code>：把 HSMS payload 解成 <code>Secs2Message</code>。</li>
+            <li><code>Equipment</code>：对端设备。</li>
+        </ul>
+    </section>
+
+    <section class="panel">
+        <h2>HsmsStateMachine 详细图解</h2>
+        <p class="lead"><code>HsmsStateMachine</code> 的代码在 <code>src/hsms/hsms_state_machine.cpp</code>，状态与事件定义在 <code>include/secsgem/hsms/hsms_types.hpp</code>。它的职责不是收发网络包，而是把“当前会话处于什么阶段”记录下来，并在 HostService 的关键动作发生时及时更新。</p>
+
+        <div class="flow">
+            <div class="flow-row">
+                <div class="node">
+                    <strong>DISCONNECTED</strong>
+                    <span>初始状态，TCP 未建立。</span>
+                </div>
+                <div class="link">EV_START</div>
+                <div class="node">
+                    <strong>CONNECTING</strong>
+                    <span>已经调用 <code>connect()</code>，正在尝试建 TCP。</span>
+                </div>
+                <div class="link">EV_TCP_CONNECTED</div>
+                <div class="node">
+                    <strong>CONNECTED_NOT_SELECTED</strong>
+                    <span>TCP 已连，但 HSMS select 还没完成。</span>
+                </div>
+                <div class="link">EV_SELECT_REQ_SENT</div>
+                <div class="node">
+                    <strong>SELECTING</strong>
+                    <span>已经发出 <code>SELECT_REQ</code>，正在等待 <code>SELECT_RSP</code>。</span>
+                </div>
+                <div class="link">EV_SELECT_RSP_OK</div>
+                <div class="node">
+                    <strong>SELECTED</strong>
+                    <span>会话可用，普通 SECS 请求从这里发出。</span>
+                </div>
+            </div>
+
+            <div class="flow-row">
+                <div class="node">
+                    <strong>CONNECTING</strong>
+                    <span>TCP 建连失败时的分支。</span>
+                </div>
+                <div class="link">EV_TCP_CONNECT_FAIL</div>
+                <div class="node">
+                    <strong>RECONNECT_WAIT</strong>
+                    <span>等待指数退避时间到，再由 housekeeping 线程重试。</span>
+                </div>
+                <div class="link">retry / EV_START</div>
+                <div class="node">
+                    <strong>CONNECTING</strong>
+                    <span>再次尝试建连。</span>
+                </div>
+            </div>
+
+            <div class="flow-row">
+                <div class="node">
+                    <strong>SELECTING</strong>
+                    <span><code>SELECT_RSP</code> 失败或 T6 超时。</span>
+                </div>
+                <div class="link">EV_SELECT_RSP_FAIL_OR_TIMEOUT</div>
+                <div class="node">
+                    <strong>SEPARATING</strong>
+                    <span>会话已判定不可继续使用，准备断开。</span>
+                </div>
+                <div class="link">EV_TCP_DISCONNECTED</div>
+                <div class="node">
+                    <strong>DISCONNECTED</strong>
+                    <span>连接关闭完成。</span>
+                </div>
+            </div>
+
+            <div class="flow-row">
+                <div class="node">
+                    <strong>SELECTED</strong>
+                    <span>运行中会话。</span>
+                </div>
+                <div class="link">EV_DESELECT_REQ_SENT</div>
+                <div class="node">
+                    <strong>DESELECTING</strong>
+                    <span>已经发出 <code>DESELECT_REQ</code>。</span>
+                </div>
+                <div class="link">EV_DESELECT_RSP</div>
+                <div class="node">
+                    <strong>CONNECTED_NOT_SELECTED</strong>
+                    <span>TCP 仍然存在，但会话不再 selected。</span>
+                </div>
+            </div>
+
+            <div class="flow-row">
+                <div class="node">
+                    <strong>SELECTED</strong>
+                    <span>运行中会话。</span>
+                </div>
+                <div class="link">EV_LINKTEST_TIMER</div>
+                <div class="node">
+                    <strong>SELECTED</strong>
+                    <span>发送 linktest 后仍保持在 selected。</span>
+                </div>
+                <div class="link">EV_LINKTEST_RSP_TIMEOUT</div>
+                <div class="node">
+                    <strong>SEPARATING</strong>
+                    <span>链路健康检查失败，准备断开。</span>
+                </div>
+            </div>
+        </div>
+
+        <pre>DISCONNECTED
+  --EV_START--> CONNECTING
+  --EV_TCP_CONNECTED--> CONNECTED_NOT_SELECTED
+  --EV_SELECT_REQ_SENT--> SELECTING
+  --EV_SELECT_RSP_OK--> SELECTED
+
+CONNECTING
+  --EV_TCP_CONNECT_FAIL--> RECONNECT_WAIT
+
+SELECTING
+  --EV_SELECT_RSP_FAIL_OR_TIMEOUT--> SEPARATING
+
+SELECTED
+  --EV_DESELECT_REQ_SENT--> DESELECTING
+  --EV_LINKTEST_TIMER--> SELECTED
+  --EV_LINKTEST_RSP_TIMEOUT--> SEPARATING
+
+DESELECTING
+  --EV_DESELECT_RSP--> CONNECTED_NOT_SELECTED
+
+SEPARATING
+  --EV_TCP_DISCONNECTED--> DISCONNECTED</pre>
+
+        <div class="mini">
+            <div class="card">
+                <h3>每个状态的直观含义</h3>
+                <ul>
+                    <li><code>DISCONNECTED</code>：完全没连上。</li>
+                    <li><code>CONNECTING</code>：正在尝试 TCP 建连。</li>
+                    <li><code>CONNECTED_NOT_SELECTED</code>：TCP 已连，但还不能发普通 SECS 业务消息。</li>
+                    <li><code>SELECTING</code>：已发 <code>SELECT_REQ</code>，正在等响应。</li>
+                    <li><code>SELECTED</code>：真正可用状态，<code>send_request()</code> 只允许在这里工作。</li>
+                    <li><code>DESELECTING</code>：正在取消 selected。</li>
+                    <li><code>SEPARATING</code>：会话准备断开，通常下一步就是 TCP 关闭。</li>
+                    <li><code>RECONNECT_WAIT</code>：等退避时间到了再试。</li>
+                </ul>
+            </div>
+            <div class="card">
+                <h3>和 HostService 的关系</h3>
+                <ul>
+                    <li><code>connect()</code> 里触发 <code>EV_START</code>。</li>
+                    <li>TCP 连接成功回调里触发 <code>EV_TCP_CONNECTED</code>。</li>
+                    <li><code>send_control_message(SELECT_REQ)</code> 里触发 <code>EV_SELECT_REQ_SENT</code>。</li>
+                    <li>收到成功的 <code>SELECT_RSP</code> 后触发 <code>EV_SELECT_RSP_OK</code>。</li>
+                    <li>连接失败或断线时，会进入 <code>RECONNECT_WAIT</code> 或回到 <code>DISCONNECTED</code>。</li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="table">
+            <div class="row">
+                <strong><code>EV_START</code></strong>
+                <div>由 <code>HostService::connect()</code> 触发，表示“开始尝试连接”。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_TCP_CONNECTED</code></strong>
+                <div>由 TCP 建立成功回调触发，表示“底层连接已经起来了”。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_TCP_CONNECT_FAIL</code></strong>
+                <div>TCP connect 失败后触发，状态进入 <code>RECONNECT_WAIT</code>，等待重试。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_SELECT_REQ_SENT</code></strong>
+                <div>发出 <code>SELECT_REQ</code> 时触发，表示进入“等待 select 响应”的阶段。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_SELECT_RSP_OK</code></strong>
+                <div>收到成功的 <code>SELECT_RSP</code> 后触发，状态进入 <code>SELECTED</code>。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_SELECT_RSP_FAIL_OR_TIMEOUT</code></strong>
+                <div><code>SELECT_RSP</code> 失败或者 T6 超时时触发，状态进入 <code>SEPARATING</code>。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_LINKTEST_TIMER</code></strong>
+                <div>发送 linktest 时触发。当前实现里它保持在 <code>SELECTED</code>，更像一次“心跳动作记录”。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_LINKTEST_RSP_TIMEOUT</code></strong>
+                <div>linktest 超时触发，说明链路健康检查失败，进入 <code>SEPARATING</code>。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_DESELECT_REQ_SENT</code> / <code>EV_DESELECT_RSP</code></strong>
+                <div>描述从 <code>SELECTED</code> 回到 <code>CONNECTED_NOT_SELECTED</code> 的过程。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_SEPARATE_SENT_OR_RECV</code></strong>
+                <div>无论是自己发出 <code>SEPARATE_REQ</code>，还是收到对端的 <code>SEPARATE_REQ</code>，都会进入 <code>SEPARATING</code>。</div>
+            </div>
+            <div class="row">
+                <strong><code>EV_TCP_DISCONNECTED</code> / <code>EV_STOP</code></strong>
+                <div>最终都会把状态收敛到 <code>DISCONNECTED</code>。</div>
+            </div>
+        </div>
+
+        <div class="grid">
+            <div class="card">
+                <h3>它在 connect() 到 S1F2 链路里的位置</h3>
+                <div class="lead">状态机相当于这条链路上的“路标牌”。它不负责真正发包，但它会告诉 HostService 当前正处于哪个阶段。尤其重要的一点是：<code>send_request()</code> 会明确检查，只有当前状态是 <code>SELECTED</code>，才允许发送普通 SECS 请求。</div>
+            </div>
+            <div class="card">
+                <h3>当前实现的一个特点</h3>
+                <div class="lead">这份状态机代码是“轻量映射型”的：它主要依据事件直接决定下一个状态，而不是严格检查“当前状态 + 事件”是否合法。所以它更像一个简化版状态记录器，而不是带完整 guard 条件的严密有限状态机。</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>阶段 A：调用 connect()</h2>
+        <div class="seq">
+            <div class="step">
+                <h3>A1. HostService 先发起 TCP 建连</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">Caller</div><div class="arrow">-&gt;</div><div>调用 <code>host.connect()</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>检查是否已初始化；设置 <code>should_be_connected_ = true</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsStateMachine</div><div class="arrow">推进</div><div>处理 <code>HsmsEvent::start</code>，进入 <code>CONNECTING</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">-&gt;</div><div>调用 <code>connection_.connect(ip, port)</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">内部</div><div>先确保 <code>WinsockContext::ensure_initialized()</code> 完成，再调用 <code>socket/connect</code> 建 TCP。</div></div>
+                </div>
+            </div>
+
+            <div class="step">
+                <h3>A2. TCP 建立后触发 on_connected 回调</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">callback</div><div>TCP 建立成功后，触发之前注册好的 <code>on_connected_</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>记录 <code>tcp connected</code>，清零 <code>reconnect_attempt_</code>，清掉 <code>next_reconnect_at_</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsStateMachine</div><div class="arrow">推进</div><div>处理 <code>tcp_connected</code>，进入 <code>CONNECTED_NOT_SELECTED</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">-&gt;</div><div>自动调用 <code>select()</code>。</div></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>阶段 B：自动 select，进入 SELECTED</h2>
+        <div class="seq">
+            <div class="step">
+                <h3>B1. send_control_message() 发送 SELECT_REQ</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>创建 <code>PendingControl</code>，记住“我在等 <code>SELECT_RSP</code>”。</div></div>
+                    <div class="event"><div class="actor">TransactionManager</div><div class="arrow">分配</div><div>生成这次 control transaction 的 <code>system_bytes</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsStateMachine</div><div class="arrow">推进</div><div>处理 <code>select_req_sent</code>，进入 <code>SELECTING</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>启动 <code>T6</code>，等待控制响应超时。</div></div>
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">-&gt;</div><div>发出 HSMS control frame：<code>SELECT_REQ</code>。</div></div>
+                </div>
+            </div>
+
+            <div class="step">
+                <h3>B2. 收到 SELECT_RSP 后会话进入 SELECTED</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">Equipment</div><div class="arrow">-&gt;</div><div>返回 <code>SELECT_RSP</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">callback</div><div>读线程把字节交回 <code>HostService::on_packet(bytes)</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div><code>HsmsCodec::decode()</code> 发现这是 control message，于是进入 <code>on_control_message()</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>匹配当前 <code>PendingControl</code>，取消 T6，把 promise 置为成功。</div></div>
+                    <div class="event"><div class="actor">HsmsStateMachine</div><div class="arrow">推进</div><div>处理 <code>select_rsp_ok</code>，进入 <code>SELECTED</code>。</div></div>
+                </div>
+            </div>
+        </div>
+        <pre>connect()
+  -> TCP connected
+  -> on_connected callback
+  -> select()
+  -> send_control_message(SELECT_REQ)
+  <- SELECT_RSP
+  -> state == SELECTED</pre>
+    </section>
+
+    <section class="panel">
+        <h2>阶段 C：调用 send_s1f1()</h2>
+        <div class="seq">
+            <div class="step">
+                <h3>C1. 只有 SELECTED 才允许发业务请求</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">Caller</div><div class="arrow">-&gt;</div><div>调用 <code>host.send_s1f1()</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>通过 <code>StandardMessages::build_s1f1(system_bytes)</code> 构造 <code>S1F1 W</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">-&gt;</div><div>进入 <code>send_request(message)</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">检查</div><div>如果当前状态不是 <code>SELECTED</code>，直接抛异常；现在因为已经 select 成功，所以可以继续。</div></div>
+                </div>
+            </div>
+
+            <div class="step">
+                <h3>C2. send_request() 登记 pending request 并发包</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">TransactionManager</div><div class="arrow">登记</div><div><code>register_request(system_bytes, T3, "S1F1")</code>，把这次请求放进 pending 表。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">组装</div><div>构造 <code>HsmsMessage</code>，头里写入 <code>session_id</code>、<code>stream=1</code>、<code>function=1</code>、<code>w_bit=true</code>。</div></div>
+                    <div class="event"><div class="actor">Secs2Codec</div><div class="arrow">编码</div><div>把 <code>Secs2Message</code> 编成 payload。因为 <code>S1F1</code> 没有 body，这里 payload 为空。</div></div>
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">-&gt;</div><div>把 HSMS data frame 发给设备。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">等待</div><div>阻塞在 <code>future.get()</code>，等待设备回 <code>S1F2</code>。</div></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>阶段 D：收到 S1F2 并完成事务</h2>
+        <div class="seq">
+            <div class="step">
+                <h3>D1. on_packet() 把 HSMS data frame 解成 S1F2</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">Equipment</div><div class="arrow">-&gt;</div><div>返回 <code>S1F2</code>，并沿用之前那条 <code>S1F1</code> 的 <code>system_bytes</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsConnection</div><div class="arrow">callback</div><div>把收到的原始字节交给 <code>HostService::on_packet(bytes)</code>。</div></div>
+                    <div class="event"><div class="actor">HsmsCodec</div><div class="arrow">解码</div><div>先解出 <code>HsmsMessage</code>，识别为 data message。</div></div>
+                    <div class="event"><div class="actor">Secs2Codec</div><div class="arrow">解码</div><div>用 <code>payload + header</code> 解出 <code>Secs2Message</code>，结果是 <code>S1F2</code>。</div></div>
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">-&gt;</div><div>进入 <code>on_data_message(header, secs_message)</code>。</div></div>
+                </div>
+            </div>
+
+            <div class="step">
+                <h3>D2. MessageRouter / TransactionManager 唤醒 send_request()</h3>
+                <div class="body">
+                    <div class="event"><div class="actor">HostService</div><div class="arrow">内部</div><div>先调用 <code>message_router_.try_complete_response(secs_message)</code>。</div></div>
+                    <div class="event"><div class="actor">MessageRouter</div><div class="arrow">-&gt;</div><div>委托 <code>TransactionManager::complete_response(system_bytes, message)</code>。</div></div>
+                    <div class="event"><div class="actor">TransactionManager</div><div class="arrow">匹配</div><div>根据 <code>system_bytes</code> 找到之前那条待响应的 <code>S1F1</code> 请求。</div></div>
+                    <div class="event"><div class="actor">TransactionManager</div><div class="arrow">完成</div><div>设置 promise 的值为当前这条 <code>S1F2</code>，并把 pending 项移除。</div></div>
+                    <div class="event"><div class="actor">send_request()</div><div class="arrow">被唤醒</div><div><code>future.get()</code> 返回，最终把 <code>S1F2</code> 交回 <code>send_s1f1()</code> 和调用方。</div></div>
+                </div>
+            </div>
+        </div>
+        <pre>Caller
+  -> HostService::send_s1f1()
+  -> send_request(S1F1)
+  -> TransactionManager::register_request(...)
+  -> HsmsConnection sends frame
+  <- Equipment sends S1F2
+  -> on_packet()
+  -> on_data_message()
+  -> MessageRouter::try_complete_response()
+  -> TransactionManager::complete_response()
+  <- future.get() returns S1F2</pre>
+    </section>
+
+    <section class="panel">
+        <h2>一句话串起来</h2>
+        <p><code>connect()</code> 负责把链路从“未连接”推进到“TCP 已建立并且 HSMS 已 SELECTED”；<code>send_s1f1()</code> 才负责真正发起业务请求；而 <code>S1F2</code> 则是在 <code>on_packet() -> on_data_message() -> MessageRouter -> TransactionManager</code> 这条路径上，把等待中的事务完成之后返回给调用方。</p>
+        <p class="footer">建议配合阅读：<code>src/app/host_service.cpp</code>、<code>src/app/host_service_annotated.cpp</code>、<code>src/hsms/hsms_connection.cpp</code>、<code>src/session/transaction_manager.cpp</code>、<code>src/secs2/secs2_codec.cpp</code>。</p>
+    </section>
+</div>
+</body>
+</html>

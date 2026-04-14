@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Callback Demo C++ 入门讲解</title>
+<style>
+:root{
+    --bg:#eef3ef;
+    --paper:rgba(255,254,250,.94);
+    --card:rgba(255,255,255,.80);
+    --ink:#1a3037;
+    --muted:#607278;
+    --line:rgba(26,48,55,.12);
+    --teal:#0b7c73;
+    --amber:#c78839;
+    --teal-soft:rgba(11,124,115,.11);
+    --amber-soft:rgba(199,136,57,.12);
+    --shadow:0 20px 52px rgba(19,46,56,.10);
+    --radius-lg:28px;
+    --radius-md:18px;
+}
+*{box-sizing:border-box}
+body{
+    margin:0;
+    color:var(--ink);
+    font-family:"HarmonyOS Sans SC","Microsoft YaHei UI","PingFang SC",sans-serif;
+    line-height:1.72;
+    background:
+        radial-gradient(circle at 12% 10%, rgba(11,124,115,.14), transparent 24%),
+        radial-gradient(circle at 86% 8%, rgba(199,136,57,.14), transparent 20%),
+        linear-gradient(180deg,#f3f7f4 0%,#e8efeb 100%);
+}
+a{color:inherit}
+code{
+    font-family:"Cascadia Code","Consolas",monospace;
+    font-size:.93em;
+    background:rgba(26,48,55,.07);
+    padding:.12rem .38rem;
+    border-radius:999px;
+}
+pre{
+    margin:0;
+    overflow:auto;
+    padding:16px;
+    background:#f7fbfa;
+    border:1px solid rgba(26,48,55,.08);
+    border-radius:16px;
+    font-family:"Cascadia Code","Consolas",monospace;
+    font-size:.9rem;
+    line-height:1.6;
+}
+.page{
+    width:min(1280px,calc(100vw - 28px));
+    margin:24px auto 34px;
+    display:grid;
+    gap:20px;
+}
+.hero,.panel{
+    background:var(--paper);
+    border:1px solid var(--line);
+    border-radius:var(--radius-lg);
+    box-shadow:var(--shadow);
+}
+.hero{
+    padding:28px;
+    background:
+        radial-gradient(circle at 82% 15%, rgba(199,136,57,.12), transparent 24%),
+        linear-gradient(135deg, rgba(255,255,255,.95), rgba(247,252,249,.92));
+}
+.eyebrow{
+    color:var(--amber);
+    text-transform:uppercase;
+    letter-spacing:.22em;
+    font-size:.8rem;
+    margin-bottom:10px;
+}
+h1,h2,h3{margin:0;font-family:Georgia,"Times New Roman",serif}
+h1{font-size:clamp(2rem,4vw,3rem);line-height:1.08;max-width:14ch}
+.hero p,.lead{color:var(--muted);margin:12px 0 0}
+.chips{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+.chip{
+    padding:8px 12px;
+    border-radius:999px;
+    background:var(--teal-soft);
+    border:1px solid rgba(11,124,115,.14);
+}
+.chip.warn{
+    background:var(--amber-soft);
+    border-color:rgba(199,136,57,.16);
+}
+.panel{padding:22px}
+.grid{
+    margin-top:16px;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:14px;
+}
+.card{
+    background:var(--card);
+    border:1px solid rgba(26,48,55,.08);
+    border-radius:var(--radius-md);
+    padding:16px;
+}
+.list{display:grid;gap:10px;margin-top:14px}
+.list-item{
+    background:rgba(255,255,255,.66);
+    border:1px solid rgba(26,48,55,.08);
+    border-radius:16px;
+    padding:14px 16px;
+}
+.list-item strong{color:var(--teal)}
+.steps{display:grid;gap:14px;margin-top:16px}
+.step{
+    background:var(--card);
+    border:1px solid rgba(26,48,55,.08);
+    border-radius:var(--radius-md);
+    overflow:hidden;
+}
+.step-head{
+    padding:14px 16px;
+    background:linear-gradient(90deg, rgba(11,124,115,.10), rgba(255,255,255,.12));
+    border-bottom:1px solid rgba(26,48,55,.08);
+}
+.step-body{padding:16px}
+.caption{margin-top:10px;color:var(--muted);font-size:.95rem}
+.syntax{
+    margin-top:16px;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:14px;
+}
+.syntax .card h3{font-size:1.02rem;margin-bottom:8px}
+.footer{color:var(--muted);font-size:.95rem}
+@media (max-width:840px){
+    .grid,.syntax{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="page">
+    <section class="hero">
+        <div class="eyebrow">C++ Beginner Guide</div>
+        <h1><code>callback_demo_annotated.cpp</code> 网页讲解版</h1>
+        <p>这份页面把 <code>examples/callback_demo/callback_demo_annotated.cpp</code> 重新整理成适合初学者阅读的网页。重点不是讲复杂协议，而是帮你吃透几个非常常见的 C++ 语法和一个最关键的概念：<strong>回调是先注册，后执行</strong>。</p>
+        <div class="chips">
+            <div class="chip">主题：<code>set_on_connected(...)</code> 为什么不是立刻执行</div>
+            <div class="chip">核心：<code>handler()</code> 才是真正调用回调</div>
+            <div class="chip warn">适合对象：C++ 新手</div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>这个示例到底在演示什么</h2>
+        <div class="grid">
+            <div class="card">
+                <h3>MiniConnection</h3>
+                <div class="lead">负责保存 3 类回调：连接成功、断开连接、收到数据包。它本身不懂上层业务，只负责“在合适的时候执行已登记的回调”。</div>
+            </div>
+            <div class="card">
+                <h3>MiniHostService</h3>
+                <div class="lead">负责把 lambda 注册到 <code>MiniConnection</code> 里。也就是说，真正的业务逻辑是写在 HostService 这一侧，而不是写死在 Connection 里。</div>
+            </div>
+        </div>
+        <pre>main()
+  -> host.init()                // 注册回调
+  -> host.connect(true)         // 发起连接
+  -> connection_.connect(...)   // 模拟 TCP 成功
+  -> handler()                  // 这里才真正执行 on_connected 回调
+  -> select()                   // 回调内部继续做后续动作</pre>
+        <div class="caption">这就是整个示例最核心的一条主线。</div>
+    </section>
+
+    <section class="panel">
+        <h2>源码地图</h2>
+        <div class="list">
+            <div class="list-item"><strong>第 1 段：头文件与命名空间</strong><br>解释 <code>#include</code>、<code>namespace demo</code> 这些最基础的外壳语法。</div>
+            <div class="list-item"><strong>第 2 段：MiniConnection</strong><br>重点看 <code>using</code>、<code>std::function</code>、<code>set_on_connected()</code>、<code>connect()</code> 里的 <code>handler()</code>。</div>
+            <div class="list-item"><strong>第 3 段：MiniHostService</strong><br>重点看 lambda 表达式、<code>[this]</code> 捕获、成员函数之间如何串联。</div>
+            <div class="list-item"><strong>第 4 段：main()</strong><br>重点看命令行参数、<code>if/else</code>、对象创建、函数调用顺序。</div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>关键代码片段讲解</h2>
+        <div class="steps">
+            <div class="step">
+                <div class="step-head">
+                    <h3>片段 1：回调类型定义</h3>
+                </div>
+                <div class="step-body">
+<pre>using ConnectedHandler = std::function&lt;void()&gt;;
+using DisconnectedHandler = std::function&lt;void()&gt;;
+using PacketHandler = std::function&lt;void(const std::vector&lt;std::uint8_t&gt;&amp;)&gt;;</pre>
+                    <div class="caption">`using` 是起别名；`std::function&lt;...&gt;` 表示“只要函数签名符合，我就能把它装进去”。这三行的意思就是：定义三种回调函数类型。</div>
+                </div>
+            </div>
+
+            <div class="step">
+                <div class="step-head">
+                    <h3>片段 2：set_on_connected 只是保存，不是执行</h3>
+                </div>
+                <div class="step-body">
+<pre>void set_on_connected(ConnectedHandler handler) {
+    std::cout &lt;&lt; "[MiniConnection] set_on_connected(): storing callback" &lt;&lt; std::endl;
+    on_connected_ = std::move(handler);
+}</pre>
+                    <div class="caption">这里发生的事情只有一件：把传进来的回调保存到成员变量 <code>on_connected_</code> 里。它没有写 <code>handler()</code>，所以这里不会执行回调。</div>
+                </div>
+            </div>
+
+            <div class="step">
+                <div class="step-head">
+                    <h3>片段 3：connect() 成功后，才真正调用回调</h3>
+                </div>
+                <div class="step-body">
+<pre>ConnectedHandler handler = on_connected_;
+if (handler) {
+    std::cout &lt;&lt; "[MiniConnection] connect(): invoking stored on_connected callback now" &lt;&lt; std::endl;
+    handler();
+}</pre>
+                    <div class="caption">最关键的一行就是 <code>handler()</code>。你可以把它理解成“把之前登记过的回调，真的拿出来执行”。所以你看到的“连接成功后自动执行”其实不是语言自动做的，而是程序员自己在这里手动调用的。</div>
+                </div>
+            </div>
+
+            <div class="step">
+                <div class="step-head">
+                    <h3>片段 4：lambda 和 <code>[this]</code></h3>
+                </div>
+                <div class="step-body">
+<pre>connection_.set_on_connected([this]() {
+    state_ = "CONNECTED_NOT_SELECTED";
+    select();
+});</pre>
+                    <div class="caption"><code>[this]</code> 表示把当前对象指针捕获进 lambda。这样 lambda 内部才能访问 <code>state_</code> 和 <code>select()</code> 这些成员。</div>
+                </div>
+            </div>
+
+            <div class="step">
+                <div class="step-head">
+                    <h3>片段 5：main() 是整条链路的起点</h3>
+                </div>
+                <div class="step-body">
+<pre>demo::MiniHostService host;
+host.init();
+const bool ok = host.connect(simulate_success);</pre>
+                    <div class="caption">先创建对象，再注册回调，最后才发起连接。顺序不能反过来，否则 <code>connect()</code> 成功后没有已登记的回调可以执行。</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>10 个最常见的 C++ 语法点</h2>
+        <div class="syntax">
+            <div class="card">
+                <h3>1. <code>#include</code></h3>
+                <div class="lead">把标准库或其他头文件的声明引入当前文件。你可以先把它理解成“我要用某个功能，所以先把说明书拿进来”。</div>
+            </div>
+            <div class="card">
+                <h3>2. <code>namespace</code></h3>
+                <div class="lead">给名字分组，防止重名。比如 <code>demo::MiniConnection</code> 表示这个类属于 <code>demo</code> 命名空间。</div>
+            </div>
+            <div class="card">
+                <h3>3. <code>class / public / private</code></h3>
+                <div class="lead"><code>class</code> 定义类；<code>public</code> 里的成员外部可见；<code>private</code> 里的成员只能在类内部使用。</div>
+            </div>
+            <div class="card">
+                <h3>4. <code>using</code> 类型别名</h3>
+                <div class="lead">给复杂类型起短名字。比如 <code>using ConnectedHandler = std::function&lt;void()&gt;;</code> 让代码更容易读。</div>
+            </div>
+            <div class="card">
+                <h3>5. <code>std::function</code></h3>
+                <div class="lead">一个“通用函数盒子”。只要函数签名一致，就能装进去，特别适合做回调。</div>
+            </div>
+            <div class="card">
+                <h3>6. lambda 表达式</h3>
+                <div class="lead"><code>[this]() { ... }</code> 就是一个匿名函数。它常用来现场写回调，省得额外定义普通函数。</div>
+            </div>
+            <div class="card">
+                <h3>7. <code>[this]</code> 捕获</h3>
+                <div class="lead">表示把当前对象指针带进 lambda。没有它，就不能在 lambda 里直接访问成员变量和成员函数。</div>
+            </div>
+            <div class="card">
+                <h3>8. <code>const T&amp;</code> 引用参数</h3>
+                <div class="lead">既不拷贝对象，又承诺不修改对象。像 <code>const std::vector&lt;std::uint8_t&gt;&amp;</code> 就是“只读地使用一个字节数组”。</div>
+            </div>
+            <div class="card">
+                <h3>9. <code>std::move</code></h3>
+                <div class="lead">表示“可以把这个对象的内容转移走”。初学阶段你可以先把它理解成“高效地把值交给另一个变量”。</div>
+            </div>
+            <div class="card">
+                <h3>10. 范围 <code>for</code> 与 <code>static_cast</code></h3>
+                <div class="lead"><code>for (std::uint8_t b : bytes)</code> 表示遍历容器；<code>static_cast&lt;int&gt;(b)</code> 表示显式类型转换，这里是为了把字节按数字打印。</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>最容易卡住的理解点</h2>
+        <div class="grid">
+            <div class="card">
+                <h3>“注册回调”不等于“执行回调”</h3>
+                <div class="lead"><code>set_on_connected(...)</code> 做的只是把函数存起来。真正执行它的地方在 <code>connect()</code> 成功分支里的 <code>handler()</code>。</div>
+            </div>
+            <div class="card">
+                <h3>为什么看起来像“自动调用”</h3>
+                <div class="lead">因为程序员在 <code>connect()</code> 里明确写了：如果连接成功并且回调存在，就调用它。所以“自动”其实是“代码里手动写好了一条自动触发规则”。</div>
+            </div>
+        </div>
+        <pre>先注册：
+  connection_.set_on_connected([this]() { ... });
+
+后触发：
+  ConnectedHandler handler = on_connected_;
+  if (handler) {
+      handler();
+  }</pre>
+    </section>
+
+    <section class="panel">
+        <h2>建议阅读顺序</h2>
+        <ol>
+            <li>先看 <code>main()</code>，理解程序从哪里开始。</li>
+            <li>再看 <code>MiniHostService::init()</code> 和 <code>wire_callbacks()</code>，理解回调是怎么注册进去的。</li>
+            <li>然后看 <code>MiniConnection::connect()</code>，找到真正执行回调的 <code>handler()</code>。</li>
+            <li>最后回头看 <code>simulate_packet()</code> 和 <code>close()</code>，把另外两种回调也串起来。</li>
+        </ol>
+        <p class="footer">对照文件：<code>examples/callback_demo/callback_demo.cpp</code> 与 <code>examples/callback_demo/callback_demo_annotated.cpp</code>。建议网页和源码一起打开看，效果最好。</p>
+    </section>
+</div>
+</body>
+</html>
